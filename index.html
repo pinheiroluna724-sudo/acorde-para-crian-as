@@ -1,0 +1,996 @@
+import React, { useState, useEffect, useRef } from 'react';
+
+// --- SISTEMA DE ÁUDIO (Web Audio API) ---
+class AudioSynth {
+  constructor() {
+    this.ctx = null;
+  }
+
+  init() {
+    if (!this.ctx) {
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+  }
+
+  // Frequências das notas musicais (Oitava 4)
+  getNoteFreq(noteIndex) {
+    const frequencies = [
+      261.63, // C (Dó) - 0
+      277.18, // C# (Dó#) - 1
+      293.66, // D (Ré) - 2
+      311.13, // D# (Ré#) - 3
+      329.63, // E (Mi) - 4
+      349.23, // F (Fá) - 5
+      369.99, // F# (Fá#) - 6
+      392.00, // G (Sol) - 7
+      415.30, // G# (Sol#) - 8
+      440.00, // A (Lá) - 9
+      466.16, // A# (Lá#) - 10
+      493.88, // B (Si) - 11
+      523.25, // C5 (Dó) - 12
+      554.37, // C#5 - 13
+      587.33, // D5 - 14
+      622.25, // D#5 - 15
+      659.25, // E5 - 16
+    ];
+    return frequencies[noteIndex] || 261.63;
+  }
+
+  playNote(noteIndex, duration = 0.5) {
+    this.init();
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+
+    const osc = this.ctx.createOscillator();
+    const gainNode = this.ctx.createGain();
+
+    // Som amigável de brinquedo usando onda dente de serra suave + triângulo
+    osc.type = 'triangle'; 
+    osc.frequency.value = this.getNoteFreq(noteIndex);
+
+    gainNode.gain.setValueAtTime(0.3, this.ctx.currentTime);
+    // Suaviza o início e fim do som
+    gainNode.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+
+    osc.connect(gainNode);
+    gainNode.connect(this.ctx.destination);
+
+    osc.start();
+    osc.stop(this.ctx.currentTime + duration);
+  }
+
+  playChord(noteIndices, duration = 1.2) {
+    this.init();
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+
+    noteIndices.forEach((noteIndex, idx) => {
+      // Pequeno atraso (arpejo) para soar mais natural e mágico
+      setTimeout(() => {
+        const osc = this.ctx.createOscillator();
+        const gainNode = this.ctx.createGain();
+
+        // Combinação de ondas para um som mais rico e brilhante
+        osc.type = 'sine';
+        osc.frequency.value = this.getNoteFreq(noteIndex);
+
+        gainNode.gain.setValueAtTime(0.2, this.ctx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+
+        osc.connect(gainNode);
+        gainNode.connect(this.ctx.destination);
+
+        osc.start();
+        osc.stop(this.ctx.currentTime + duration);
+      }, idx * 50);
+    });
+  }
+}
+
+const synth = new AudioSynth();
+
+export default function App() {
+  // --- ESTADOS DO APLICATIVO ---
+  const [activeTab, setActiveTab] = useState('introducao'); // introducao, teclado, formula, laboratorio, desafio
+  const [selectedRoot, setSelectedRoot] = useState(0); // 0 = C (Dó)
+  const [chordType, setChordType] = useState('maior'); // maior, menor, diminuto
+  const [playingNotes, setPlayingNotes] = useState([]);
+  const [score, setScore] = useState(0);
+  const [quizStatus, setQuizStatus] = useState('idle'); // idle, playing, correct, incorrect
+  const [quizChord, setQuizChord] = useState({ root: 0, type: 'maior', notes: [] });
+  const [activeModal, setActiveModal] = useState(null); // 'whatIsChord', 'howToPlay', null
+  const [stepSlider, setStepSlider] = useState(4); // Segunda nota no slider de passos
+  
+  // Nomes das notas amigáveis para crianças
+  const notesData = [
+    { name: 'Dó', color: 'bg-red-400 hover:bg-red-500 text-red-900', isBlack: false, key: 'C' },
+    { name: 'Dó#', color: 'bg-gray-800 hover:bg-gray-900 text-white', isBlack: true, key: 'C#' },
+    { name: 'Ré', color: 'bg-orange-400 hover:bg-orange-500 text-orange-900', isBlack: false, key: 'D' },
+    { name: 'Ré#', color: 'bg-gray-800 hover:bg-gray-900 text-white', isBlack: true, key: 'D#' },
+    { name: 'Mi', color: 'bg-yellow-400 hover:bg-yellow-500 text-yellow-900', isBlack: false, key: 'E' },
+    { name: 'Fá', color: 'bg-green-400 hover:bg-green-500 text-green-900', isBlack: false, key: 'F' },
+    { name: 'Fá#', color: 'bg-gray-800 hover:bg-gray-900 text-white', isBlack: true, key: 'F#' },
+    { name: 'Sol', color: 'bg-teal-400 hover:bg-teal-500 text-teal-900', isBlack: false, key: 'G' },
+    { name: 'Sol#', color: 'bg-gray-800 hover:bg-gray-900 text-white', isBlack: true, key: 'G#' },
+    { name: 'Lá', color: 'bg-blue-400 hover:bg-blue-500 text-blue-900', isBlack: false, key: 'A' },
+    { name: 'Lá#', color: 'bg-gray-800 hover:bg-gray-900 text-white', isBlack: true, key: 'A#' },
+    { name: 'Si', color: 'bg-purple-400 hover:bg-purple-500 text-purple-900', isBlack: false, key: 'B' },
+    { name: 'Dó+', color: 'bg-red-400 hover:bg-red-500 text-red-900', isBlack: false, key: 'C5' },
+    { name: 'Dó#+', color: 'bg-gray-800 hover:bg-gray-900 text-white', isBlack: true, key: 'C#5' },
+    { name: 'Ré+', color: 'bg-orange-400 hover:bg-orange-500 text-orange-900', isBlack: false, key: 'D5' },
+    { name: 'Ré#+', color: 'bg-gray-800 hover:bg-gray-900 text-white', isBlack: true, key: 'D#5' },
+    { name: 'Mi+', color: 'bg-yellow-400 hover:bg-yellow-500 text-yellow-900', isBlack: false, key: 'E5' },
+  ];
+
+  // Cálculo das notas do acorde com base na tônica e tipo
+  const getChordNotes = (root, type) => {
+    const rootIdx = parseInt(root);
+    if (type === 'maior') {
+      return [rootIdx, (rootIdx + 4) % 17, (rootIdx + 7) % 17];
+    } else if (type === 'menor') {
+      return [rootIdx, (rootIdx + 3) % 17, (rootIdx + 7) % 17];
+    } else { // diminuto
+      return [rootIdx, (rootIdx + 3) % 17, (rootIdx + 6) % 17];
+    }
+  };
+
+  const currentChordNotes = getChordNotes(selectedRoot, chordType);
+
+  // Tocar uma única nota
+  const handleNoteClick = (index) => {
+    synth.playNote(index);
+    setPlayingNotes([index]);
+    setTimeout(() => setPlayingNotes([]), 400);
+  };
+
+  // Tocar o acorde selecionado
+  const handlePlayChord = () => {
+    synth.playChord(currentChordNotes);
+    setPlayingNotes(currentChordNotes);
+    setTimeout(() => setPlayingNotes([]), 1200);
+  };
+
+  // Iniciar uma rodada do jogo do ouvido mágico
+  const startQuizRound = () => {
+    const randomRoot = Math.floor(Math.random() * 8); // Mantém em oitava confortável
+    const types = ['maior', 'menor'];
+    const randomType = types[Math.floor(Math.random() * types.length)];
+    const notes = getChordNotes(randomRoot, randomType);
+    
+    setQuizChord({ root: randomRoot, type: randomType, notes: notes });
+    setQuizStatus('playing');
+    
+    // Toca o som do desafio
+    setTimeout(() => {
+      synth.playChord(notes);
+    }, 300);
+  };
+
+  // Tocar som do desafio novamente
+  const replayQuizChord = () => {
+    if (quizStatus !== 'idle') {
+      synth.playChord(quizChord.notes);
+    }
+  };
+
+  // Responder o quiz
+  const handleQuizAnswer = (answer) => {
+    if (answer === quizChord.type) {
+      setQuizStatus('correct');
+      setScore(prev => prev + 10);
+      synth.playNote(12, 0.4); // Som festivo de acerto
+      setTimeout(() => synth.playNote(16, 0.6), 150);
+    } else {
+      setQuizStatus('incorrect');
+      synth.playNote(3, 0.8); // Som de erro suave
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-sky-100 to-indigo-100 text-slate-800 font-sans p-4 md:p-6 overflow-x-hidden">
+      
+      {/* --- CABEÇALHO DA FÁBRICA --- */}
+      <header className="max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-between mb-8 gap-4 bg-white/70 backdrop-blur-md p-6 rounded-3xl shadow-xl border-2 border-white">
+        <div className="flex items-center gap-3">
+          <div className="bg-gradient-to-r from-pink-500 via-purple-500 to-indigo-500 p-3 rounded-2xl text-white shadow-lg animate-bounce">
+            <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
+            </svg>
+          </div>
+          <div>
+            <h1 className="text-2xl md:text-3xl font-black bg-gradient-to-r from-purple-600 to-indigo-600 bg-clip-text text-transparent">
+              A Maravilhosa Fábrica de Acordes!
+            </h1>
+            <p className="text-sm font-semibold text-slate-500">
+              Onde as notas dão as mãos e fazem música de monstrinho 👾✨
+            </p>
+          </div>
+        </div>
+
+        {/* --- MENU RESPONSIVO --- */}
+        <nav className="flex flex-wrap gap-2 justify-center">
+          {[
+            { id: 'introducao', label: '🎬 Começo', color: 'bg-pink-500' },
+            { id: 'teclado', label: '🎹 Teclado', color: 'bg-amber-500' },
+            { id: 'formula', label: '📐 Escada', color: 'bg-emerald-500' },
+            { id: 'laboratorio', label: '🧪 Laboratório', color: 'bg-purple-500' },
+            { id: 'desafio', label: '🏆 Jogo do Ouvido', color: 'bg-sky-500' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => {
+                setActiveTab(tab.id);
+                if (tab.id === 'desafio') {
+                  setQuizStatus('idle');
+                }
+              }}
+              className={`px-4 py-2.5 rounded-full font-bold text-sm transition-all duration-300 transform active:scale-95 shadow-md ${
+                activeTab === tab.id
+                  ? `${tab.color} text-white scale-105 shadow-lg ring-4 ring-white`
+                  : 'bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      {/* --- CONTEÚDO PRINCIPAL --- */}
+      <main className="max-w-6xl mx-auto">
+        
+        {/* ================= TAB 1: INTRODUÇÃO ================= */}
+        {activeTab === 'introducao' && (
+          <div className="grid md:grid-cols-2 gap-8 items-center animate-fade-in-up">
+            
+            {/* Esquerda: Conteúdo */}
+            <div className="space-y-6">
+              <div className="bg-white/80 p-6 md:p-8 rounded-3xl shadow-xl border border-white/50 space-y-4">
+                <span className="bg-pink-100 text-pink-600 text-xs uppercase font-extrabold px-3 py-1.5 rounded-full tracking-wider">
+                  Descoberta Mágica!
+                </span>
+                <h2 className="text-3xl font-black text-slate-800 leading-tight">
+                  Você sabia que as notas musicais têm superpoderes de amizade? 🤝
+                </h2>
+                <p className="text-slate-600 font-medium leading-relaxed">
+                  Quando uma nota toca sozinha, ela faz um som bonito. Mas quando <span className="text-pink-500 font-bold">três ou mais notas</span> dão as mãos e tocam ao mesmo tempo... tcharam! Elas criam um <span className="text-indigo-600 font-bold">Acorde</span>!
+                </p>
+                <p className="text-slate-600 font-medium leading-relaxed">
+                  É como juntar cores para pintar um quadro ou misturar frutas para fazer um super suco saboroso!
+                </p>
+
+                <div className="pt-2 flex gap-3">
+                  <button
+                    onClick={() => setActiveModal('whatIsChord')}
+                    className="flex-1 bg-gradient-to-r from-pink-500 to-purple-500 hover:from-pink-600 hover:to-purple-600 text-white font-extrabold px-6 py-4 rounded-2xl transition-all shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 active:translate-y-0 text-center"
+                  >
+                    Ver Segredo dos Acordes 🤫
+                  </button>
+                </div>
+              </div>
+
+              {/* Box Rápido de Mascotes */}
+              <div className="grid grid-cols-2 gap-4">
+                <div 
+                  onClick={() => {
+                    synth.playChord([0, 4, 7]);
+                    setPlayingNotes([0, 4, 7]);
+                    setTimeout(() => setPlayingNotes([]), 800);
+                  }}
+                  className="bg-amber-100 hover:bg-amber-200 border-2 border-amber-300 p-4 rounded-2xl text-center cursor-pointer transform hover:scale-105 transition-all shadow-md group"
+                >
+                  <span className="text-4xl block group-hover:animate-bounce">👾</span>
+                  <h4 className="font-black text-amber-800 mt-2">Monstro Maior</h4>
+                  <p className="text-xs text-amber-700 font-semibold">Som super feliz! (Clique para Ouvir)</p>
+                </div>
+                <div 
+                  onClick={() => {
+                    synth.playChord([0, 3, 7]);
+                    setPlayingNotes([0, 3, 7]);
+                    setTimeout(() => setPlayingNotes([]), 800);
+                  }}
+                  className="bg-indigo-100 hover:bg-indigo-200 border-2 border-indigo-300 p-4 rounded-2xl text-center cursor-pointer transform hover:scale-105 transition-all shadow-md group"
+                >
+                  <span className="text-4xl block group-hover:animate-bounce">👻</span>
+                  <h4 className="font-black text-indigo-800 mt-2">Monstro Menor</h4>
+                  <p className="text-xs text-indigo-700 font-semibold">Misterioso ou tristinho. (Clique para Ouvir)</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Direita: Visual e Interatividade rápida */}
+            <div className="bg-gradient-to-br from-purple-600 to-indigo-700 p-8 rounded-3xl text-white shadow-2xl relative overflow-hidden flex flex-col justify-between h-96 border-4 border-white">
+              <div className="absolute top-0 right-0 w-48 h-48 bg-white/10 rounded-full blur-2xl -mr-16 -mt-16"></div>
+              
+              <div className="relative z-10">
+                <span className="bg-white/20 text-white text-xs font-bold px-3 py-1 rounded-full uppercase">
+                  Mini Experimento
+                </span>
+                <h3 className="text-2xl font-black mt-3">Experimente um Acorde Real!</h3>
+                <p className="text-purple-100 text-sm mt-1 font-medium">
+                  Clique nas notas abaixo para acender as luzes e ouvir a mágica acontecer!
+                </p>
+              </div>
+
+              {/* Desenho do monstrinho dinâmico */}
+              <div className="flex justify-center items-center my-6 z-10">
+                <div className={`w-32 h-32 rounded-full flex flex-col items-center justify-center relative transition-all duration-500 shadow-2xl ${
+                  playingNotes.length > 0 ? 'bg-pink-400 scale-110 rotate-3' : 'bg-white text-indigo-900'
+                }`}>
+                  <span className="text-5xl mt-2">{playingNotes.length > 0 ? '🤩' : '😴'}</span>
+                  <span className="text-xs font-black mt-1 uppercase tracking-widest text-slate-800">
+                    {playingNotes.length > 0 ? 'MÚSICA!' : 'TOQUE ABAIXO'}
+                  </span>
+                  
+                  {/* Linhas de conexão que mostram os monstrinhos de mãos dadas */}
+                  {playingNotes.length > 0 && (
+                    <div className="absolute inset-0 rounded-full border-4 border-dashed border-white animate-spin"></div>
+                  )}
+                </div>
+              </div>
+
+              {/* Botão de Acorde de Demonstração */}
+              <div className="z-10">
+                <button
+                  onClick={() => {
+                    // Toca Dó Maior (C, E, G -> 0, 4, 7)
+                    synth.playChord([0, 4, 7]);
+                    setPlayingNotes([0, 4, 7]);
+                    setTimeout(() => setPlayingNotes([]), 1200);
+                  }}
+                  className="w-full bg-yellow-400 hover:bg-yellow-300 text-slate-900 font-extrabold py-4 px-6 rounded-2xl shadow-lg hover:shadow-xl transition-all transform active:scale-95 flex items-center justify-center gap-2 text-lg"
+                >
+                  🔔 Tocar Acorde de Dó Maior!
+                </button>
+              </div>
+            </div>
+
+          </div>
+        )}
+
+        {/* ================= TAB 2: O TECLADO MÁGICO ================= */}
+        {activeTab === 'teclado' && (
+          <div className="space-y-6 animate-fade-in-up">
+            <div className="bg-white/80 p-6 rounded-3xl shadow-xl border border-white/50">
+              <h2 className="text-2xl font-black text-slate-800">🎹 O Teclado Colorido das Notas</h2>
+              <p className="text-slate-600 font-medium mt-1">
+                Toque nas teclas para conhecer as notas individuais. Cada uma tem seu próprio som e sua cor especial!
+              </p>
+            </div>
+
+            {/* Container do Teclado */}
+            <div className="bg-slate-950 p-6 md:p-8 rounded-3xl shadow-2xl border-4 border-slate-800 relative">
+              <div className="absolute top-2 left-6 text-[10px] font-mono text-slate-500 uppercase tracking-widest">
+                Modo Teclado Livre - Clique para Ouvir
+              </div>
+
+              {/* Visualizador de Onda Emocional */}
+              <div className="h-16 bg-slate-900/80 rounded-2xl mb-6 border border-slate-800 flex items-center justify-center overflow-hidden relative">
+                {playingNotes.length > 0 ? (
+                  <div className="flex items-end gap-1.5 h-12">
+                    {[...Array(12)].map((_, i) => (
+                      <div 
+                        key={i} 
+                        className="w-2.5 bg-gradient-to-t from-pink-500 to-yellow-400 rounded-full animate-pulse" 
+                        style={{ 
+                          height: `${Math.floor(Math.random() * 100) + 20}%`,
+                          animationDelay: `${i * 0.05}s`,
+                          animationDuration: '0.4s'
+                        }}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-xs font-bold text-slate-500 uppercase tracking-wider animate-pulse">
+                    Toque uma nota para ver as ondas de som!
+                  </span>
+                )}
+              </div>
+
+              {/* Teclas do Piano */}
+              <div className="relative flex justify-center overflow-x-auto pb-4 pt-2">
+                <div className="flex relative bg-slate-900 p-4 rounded-2xl border border-slate-800 min-w-max">
+                  {notesData.map((note, index) => {
+                    const isPlaying = playingNotes.includes(index);
+                    if (note.isBlack) {
+                      // Tecla preta estilizada
+                      return (
+                        <button
+                          key={index}
+                          onClick={() => handleNoteClick(index)}
+                          className={`w-10 h-28 mx-0.5 rounded-b-lg transition-all duration-150 relative z-20 -ml-5 -mr-5 active:scale-95 active:brightness-90 ${
+                            isPlaying 
+                              ? 'bg-pink-500 shadow-[0_0_15px_#ec4899] h-[108px]' 
+                              : 'bg-slate-800 border-x border-b border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          <div className="absolute bottom-2 inset-x-0 text-[10px] font-black text-center">
+                            {note.name}
+                          </div>
+                        </button>
+                      );
+                    } else {
+                      // Tecla branca estilizada
+                      return (
+                        <button
+                          key={index}
+                          onClick={() => handleNoteClick(index)}
+                          className={`w-14 h-44 rounded-b-xl border-x border-b border-slate-300 flex flex-col justify-end pb-4 transition-all duration-150 relative z-10 active:scale-95 active:brightness-95 ${
+                            isPlaying 
+                              ? 'bg-yellow-300 shadow-[0_0_20px_#fde047] h-[172px] translate-y-1' 
+                              : note.color
+                          }`}
+                        >
+                          <div className="text-center">
+                            <span className="block text-[10px] opacity-70 font-bold uppercase">
+                              {note.key}
+                            </span>
+                            <span className="text-sm font-black tracking-tighter">
+                              {note.name}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    }
+                  })}
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap gap-4 items-center justify-between text-slate-400 text-xs">
+                <p>💡 <strong>Dica:</strong> As teclas mais finas no meio são as teclas pretas (sustenidos). Elas representam meio-passo de distância na escada musical!</p>
+                <div className="bg-slate-900 px-3 py-1.5 rounded-full border border-slate-800 flex gap-2">
+                  <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-yellow-300 inline-block"></span> Tônica</span>
+                  <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-pink-500 inline-block"></span> Tocando</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================= TAB 3: A RECEITA SECRETA (FÓRMULA) ================= */}
+        {activeTab === 'formula' && (
+          <div className="space-y-6 animate-fade-in-up">
+            <div className="bg-white/80 p-6 rounded-3xl shadow-xl border border-white/50 space-y-2">
+              <span className="bg-emerald-100 text-emerald-600 text-xs font-black px-3 py-1 rounded-full uppercase">
+                A Fórmula dos Passos 🪜
+              </span>
+              <h2 className="text-2xl font-black text-slate-800">A Receita Mágica de Acordes</h2>
+              <p className="text-slate-600 font-medium">
+                Fazer acordes é como subir uma escada de semitons (cada degrau é uma tecla do piano!). Mova o controle para ver quantos degraus você precisa subir para achar a segunda nota!
+              </p>
+            </div>
+
+            <div className="grid md:grid-cols-12 gap-6">
+              
+              {/* Painel Esquerdo: Controle deslizante */}
+              <div className="md:col-span-7 bg-white p-6 rounded-3xl shadow-xl border border-slate-100 flex flex-col justify-between">
+                <div className="space-y-6">
+                  <div>
+                    <h3 className="font-extrabold text-lg text-slate-700 flex items-center gap-2">
+                      <span>1️⃣</span> Primeiro Passo: Escolha a Tônica (A nota base)
+                    </h3>
+                    <div className="flex gap-2 mt-3 overflow-x-auto pb-2">
+                      {[0, 2, 4, 5, 7, 9, 11].map((nIdx) => (
+                        <button
+                          key={nIdx}
+                          onClick={() => {
+                            setSelectedRoot(nIdx);
+                            synth.playNote(nIdx);
+                          }}
+                          className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all ${
+                            selectedRoot === nIdx
+                              ? 'bg-indigo-600 text-white scale-105 shadow-md'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          {notesData[nIdx].name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between items-center">
+                      <h3 className="font-extrabold text-lg text-slate-700 flex items-center gap-2">
+                        <span>2️⃣</span> Segundo Passo: Quantos degraus pular?
+                      </h3>
+                      <span className="bg-emerald-100 text-emerald-700 text-sm font-black px-3 py-1 rounded-full">
+                        {stepSlider} degraus
+                      </span>
+                    </div>
+
+                    <div className="mt-4 px-2">
+                      <input
+                        type="range"
+                        min="3"
+                        max="4"
+                        value={stepSlider}
+                        onChange={(e) => {
+                          const val = parseInt(e.target.value);
+                          setStepSlider(val);
+                          setChordType(val === 4 ? 'maior' : 'menor');
+                          synth.playNote(selectedRoot + val);
+                        }}
+                        className="w-full h-3 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-emerald-500"
+                      />
+                      <div className="flex justify-between text-xs font-bold text-slate-500 mt-2 px-1">
+                        <span>3 Degraus (Menor / Triste 😢)</span>
+                        <span>4 Degraus (Maior / Feliz 😊)</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                    <h4 className="font-extrabold text-sm text-slate-700">📜 Sua receita atual:</h4>
+                    <ul className="text-xs font-semibold text-slate-600 space-y-1.5 mt-2">
+                      <li className="flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-indigo-500"></span>
+                        Nota Inicial (Tônica): <strong>{notesData[selectedRoot].name}</strong> (O Começo de tudo!)
+                      </li>
+                      <li className="flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                        Nota do Meio (Terça): Subiu <strong>{stepSlider} degraus</strong> e chegou em <strong>{notesData[(selectedRoot + stepSlider) % 17].name}</strong>!
+                      </li>
+                      <li className="flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-purple-500"></span>
+                        Nota Final (Quinta): Subiu mais <strong>{7 - stepSlider} degraus</strong> e chegou em <strong>{notesData[(selectedRoot + 7) % 17].name}</strong>!
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => {
+                    const finalType = stepSlider === 4 ? 'maior' : 'menor';
+                    const chordNotes = getChordNotes(selectedRoot, finalType);
+                    synth.playChord(chordNotes);
+                    setPlayingNotes(chordNotes);
+                    setTimeout(() => setPlayingNotes([]), 1200);
+                  }}
+                  className="w-full mt-6 bg-emerald-500 hover:bg-emerald-400 text-white font-black py-4 px-6 rounded-2xl shadow-lg transition-all flex items-center justify-center gap-2 text-md"
+                >
+                  🚀 Tocar essa Mistura Mágica!
+                </button>
+              </div>
+
+              {/* Painel Direito: Escada Visual dos Degraus */}
+              <div className="md:col-span-5 bg-gradient-to-br from-slate-900 to-indigo-950 p-6 rounded-3xl text-white shadow-xl flex flex-col justify-between">
+                <div>
+                  <h3 className="font-extrabold text-sm text-indigo-300 uppercase tracking-wider">
+                    Visualizador de Degraus
+                  </h3>
+                  <p className="text-xs text-slate-300 mt-1">
+                    Cada degrau é uma nota. Veja a distância física no instrumento!
+                  </p>
+                </div>
+
+                {/* Escada Animada */}
+                <div className="my-8 space-y-2.5 relative">
+                  {[0, 1, 2, 3, 4, 5, 6, 7].map((step) => {
+                    const actualNoteIdx = (selectedRoot + step) % 17;
+                    const isRoot = step === 0;
+                    const isThird = step === stepSlider;
+                    const isFifth = step === 7;
+                    const isPartOfChord = isRoot || isThird || isFifth;
+
+                    return (
+                      <div
+                        key={step}
+                        className={`flex items-center justify-between p-2 rounded-xl transition-all duration-300 border ${
+                          isPartOfChord
+                            ? isRoot
+                              ? 'bg-indigo-600/40 border-indigo-400 pl-6 scale-105'
+                              : isThird
+                              ? 'bg-emerald-600/40 border-emerald-400 pl-6 scale-105'
+                              : 'bg-purple-600/40 border-purple-400 pl-6 scale-105'
+                            : 'bg-slate-800/40 border-slate-700 opacity-60'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-mono font-bold text-slate-400">
+                            +{step} {step === 1 ? 'degrau' : 'degraus'}
+                          </span>
+                          <span className="font-black text-sm">
+                            {notesData[actualNoteIdx].name}
+                          </span>
+                        </div>
+
+                        {isPartOfChord && (
+                          <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded-md">
+                            {isRoot ? 'Tônica' : isThird ? 'Terça' : 'Quinta'}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="text-center text-[10px] text-slate-400 font-medium">
+                  {chordType === 'maior' 
+                    ? '✨ O intervalo de 4 degraus cria um som brilhante e alegre!' 
+                    : '🌙 O intervalo de 3 degraus cria um som misterioso e sensível!'}
+                </div>
+              </div>
+
+            </div>
+          </div>
+        )}
+
+        {/* ================= TAB 4: LABORATÓRIO DE ACORDES ================= */}
+        {activeTab === 'laboratorio' && (
+          <div className="space-y-6 animate-fade-in-up">
+            <div className="bg-white/80 p-6 rounded-3xl shadow-xl border border-white/50 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-2xl font-black text-slate-800">🧪 Laboratório dos Monstros de Acordes</h2>
+                <p className="text-slate-600 font-medium mt-1">
+                  Misture uma Nota Base com um Tipo de Humor e veja que Monstrinho você vai criar!
+                </p>
+              </div>
+              <button 
+                onClick={handlePlayChord}
+                className="bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold px-6 py-3 rounded-2xl shadow-lg transition-all transform active:scale-95 flex items-center justify-center gap-2"
+              >
+                🔊 Tocar Monstrinho Atual
+              </button>
+            </div>
+
+            <div className="grid md:grid-cols-12 gap-8">
+              
+              {/* Seletor de Ingredientes (Lado Esquerdo) */}
+              <div className="md:col-span-5 space-y-6">
+                
+                {/* Ingrediente 1: Nota Inicial */}
+                <div className="bg-white p-5 rounded-3xl shadow-lg border border-slate-100 space-y-3">
+                  <span className="text-xs font-black uppercase tracking-wider text-pink-500 bg-pink-50 px-2.5 py-1 rounded-md">
+                    Ingrediente 1
+                  </span>
+                  <h3 className="font-extrabold text-slate-700">Escolha a Nota Chefe:</h3>
+                  
+                  <div className="grid grid-cols-4 gap-2">
+                    {[0, 2, 4, 5, 7, 9, 11, 12].map((idx) => (
+                      <button
+                        key={idx}
+                        onClick={() => {
+                          setSelectedRoot(idx);
+                          synth.playNote(idx);
+                        }}
+                        className={`p-3 rounded-xl font-bold text-xs transition-all ${
+                          selectedRoot === idx
+                            ? 'bg-pink-500 text-white scale-105 shadow-md'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        {notesData[idx].name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Ingrediente 2: Humor/Fórmula */}
+                <div className="bg-white p-5 rounded-3xl shadow-lg border border-slate-100 space-y-3">
+                  <span className="text-xs font-black uppercase tracking-wider text-purple-500 bg-purple-50 px-2.5 py-1 rounded-md">
+                    Ingrediente 2
+                  </span>
+                  <h3 className="font-extrabold text-slate-700">Escolha a Poção de Humor:</h3>
+                  
+                  <div className="space-y-2.5">
+                    {[
+                      { id: 'maior', label: '😊 Poção Alegre (Maior)', desc: 'Faz o monstrinho brilhar de felicidade', color: 'border-yellow-400 hover:bg-yellow-50' },
+                      { id: 'menor', label: '😢 Poção Sombria (Menor)', desc: 'Dá um ar de mistério e noite escura', color: 'border-indigo-400 hover:bg-indigo-50' },
+                      { id: 'diminuto', label: '🤪 Poção Maluca (Diminuto)', desc: 'Frequências divertidas e um pouco tensas', color: 'border-pink-400 hover:bg-pink-50' },
+                    ].map((item) => (
+                      <button
+                        key={item.id}
+                        onClick={() => {
+                          setChordType(item.id);
+                          // Atualiza o slider de passos de acordo para manter coerência
+                          if (item.id === 'maior') setStepSlider(4);
+                          if (item.id === 'menor') setStepSlider(3);
+                          
+                          // Toca o acorde instantaneamente para resposta interativa
+                          const notes = getChordNotes(selectedRoot, item.id);
+                          synth.playChord(notes);
+                        }}
+                        className={`w-full p-4 rounded-2xl border-2 text-left transition-all ${
+                          chordType === item.id
+                            ? 'bg-slate-900 text-white border-slate-900 scale-[1.02] shadow-md'
+                            : `bg-white text-slate-700 ${item.color}`
+                        }`}
+                      >
+                        <div className="font-extrabold text-sm">{item.label}</div>
+                        <div className={`text-[10px] ${chordType === item.id ? 'text-slate-300' : 'text-slate-500'} mt-0.5`}>
+                          {item.desc}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+              </div>
+
+              {/* Criatura Gerada (Lado Direito) */}
+              <div className="md:col-span-7 bg-white p-6 rounded-3xl shadow-xl border border-slate-100 flex flex-col items-center justify-between min-h-[400px]">
+                
+                {/* Cabeçalho do Monstro */}
+                <div className="text-center w-full">
+                  <h3 className="text-xs uppercase font-extrabold tracking-widest text-slate-400">
+                    Seu Monstrinho Criado:
+                  </h3>
+                  <h2 className="text-2xl font-black text-indigo-900 mt-1">
+                    Acorde de {notesData[selectedRoot].name} {chordType.charAt(0).toUpperCase() + chordType.slice(1)}
+                  </h2>
+                  <div className="flex justify-center gap-1.5 mt-2">
+                    {currentChordNotes.map((nIdx) => (
+                      <span key={nIdx} className="bg-slate-100 text-slate-700 font-bold text-xs px-2.5 py-1 rounded-full border border-slate-200">
+                        🎵 {notesData[nIdx].name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Arte do Monstrinho SVG Animado */}
+                <div className="my-6 relative flex items-center justify-center">
+                  
+                  {/* Aura mágica em volta do monstro */}
+                  <div className={`absolute w-44 h-44 rounded-full blur-2xl transition-all duration-700 ${
+                    chordType === 'maior'
+                      ? 'bg-yellow-300/40 animate-pulse'
+                      : chordType === 'menor'
+                      ? 'bg-indigo-500/40 animate-pulse'
+                      : 'bg-pink-500/40 animate-pulse'
+                  }`} />
+
+                  {/* O Monstrinho */}
+                  <div className={`w-48 h-48 rounded-[3rem] p-6 flex flex-col items-center justify-between shadow-2xl relative z-10 transition-all duration-500 transform hover:scale-105 hover:rotate-2 ${
+                    chordType === 'maior'
+                      ? 'bg-gradient-to-br from-amber-400 to-yellow-300 text-amber-900 border-4 border-white'
+                      : chordType === 'menor'
+                      ? 'bg-gradient-to-br from-indigo-600 to-purple-500 text-indigo-50 border-4 border-white'
+                      : 'bg-gradient-to-br from-pink-500 to-rose-400 text-pink-50 border-4 border-white'
+                  }`}>
+                    
+                    {/* Antenas / Cabelo de nota */}
+                    <div className="flex gap-4 -mt-10">
+                      <div className="w-4 h-8 bg-current rounded-full transform -rotate-12 flex items-center justify-center">
+                        <span className="text-[8px] text-white">🎵</span>
+                      </div>
+                      <div className="w-4 h-8 bg-current rounded-full transform rotate-12 flex items-center justify-center">
+                        <span className="text-[8px] text-white">🎵</span>
+                      </div>
+                    </div>
+
+                    {/* Olhos Dinâmicos */}
+                    <div className="flex gap-6 mt-4">
+                      {/* Olho Esquerdo */}
+                      <div className="w-8 h-8 bg-white rounded-full flex items-center justify-center relative">
+                        <div className={`w-4 h-4 bg-slate-900 rounded-full transition-all duration-300 ${
+                          chordType === 'maior' ? 'scale-100' : chordType === 'menor' ? 'scale-90 -translate-y-0.5' : 'scale-110 translate-x-1'
+                        }`} />
+                      </div>
+                      {/* Olho Direito */}
+                      <div className="w-8 h-8 bg-white rounded-full flex items-center justify-center relative">
+                        <div className={`w-4 h-4 bg-slate-900 rounded-full transition-all duration-300 ${
+                          chordType === 'maior' ? 'scale-100' : chordType === 'menor' ? 'scale-90 -translate-y-0.5' : 'scale-110 -translate-x-1'
+                        }`} />
+                      </div>
+                    </div>
+
+                    {/* Boca Dinâmica */}
+                    <div className="mt-2">
+                      {chordType === 'maior' && (
+                        // Sorriso super feliz
+                        <div className="w-16 h-8 border-b-8 border-amber-900 rounded-b-full"></div>
+                      )}
+                      {chordType === 'menor' && (
+                        // Boca triste/preocupada
+                        <div className="w-12 h-6 border-t-8 border-indigo-900/50 rounded-t-full"></div>
+                      )}
+                      {chordType === 'diminuto' && (
+                        // Boca maluca ondulada
+                        <div className="text-3xl font-bold animate-bounce">😜</div>
+                      )}
+                    </div>
+
+                    {/* Patas / Base do Monstro */}
+                    <div className="flex gap-3 mt-4">
+                      <div className="w-5 h-3 bg-current/30 rounded-full"></div>
+                      <div className="w-5 h-3 bg-current/30 rounded-full"></div>
+                      <div className="w-5 h-3 bg-current/30 rounded-full"></div>
+                    </div>
+                  </div>
+
+                </div>
+
+                {/* Balão de Fala do Monstrinho */}
+                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 w-full text-center relative">
+                  <div className="absolute top-0 left-1/2 -mt-2 -ml-2 w-4 h-4 bg-slate-50 rotate-45 border-t border-l border-slate-100"></div>
+                  <p className="text-xs font-bold text-slate-600 italic">
+                    {chordType === 'maior' && '"Adoro dias ensolarados e pular no parquinho! Meu som é brilhante!"'}
+                    {chordType === 'menor' && '"Gosto de olhar a chuva na janela e contar histórias misteriosas..."'}
+                    {chordType === 'diminuto' && '"Quem comeu minha meia listrada? Vamos fazer careta e rir bastante!"'}
+                  </p>
+                </div>
+
+              </div>
+
+            </div>
+          </div>
+        )}
+
+        {/* ================= TAB 5: DESAFIO DO OUVIDO MÁGICO ================= */}
+        {activeTab === 'desafio' && (
+          <div className="space-y-6 animate-fade-in-up max-w-2xl mx-auto">
+            
+            {/* Placar de Estrelas */}
+            <div className="bg-white p-6 rounded-3xl shadow-xl border border-white flex justify-between items-center">
+              <div>
+                <h2 className="text-xl font-black text-slate-800">🏆 Desafio do Ouvido Mágico</h2>
+                <p className="text-xs text-slate-500 font-semibold mt-0.5">Treine seu super-ouvido para adivinhar os sentimentos do monstrinho!</p>
+              </div>
+              <div className="bg-amber-100 border border-amber-300 px-4 py-2 rounded-2xl flex items-center gap-2">
+                <span className="text-2xl animate-spin">⭐</span>
+                <span className="font-black text-amber-800 text-lg">{score} pts</span>
+              </div>
+            </div>
+
+            {/* Arena de Jogo */}
+            <div className="bg-white p-8 rounded-3xl shadow-xl border border-slate-100 text-center space-y-8 min-h-[400px] flex flex-col justify-between">
+              
+              {quizStatus === 'idle' && (
+                <div className="my-auto space-y-6">
+                  <div className="text-6xl animate-bounce">🎧</div>
+                  <div className="space-y-2">
+                    <h3 className="text-2xl font-black text-slate-800">Pronto para começar?</h3>
+                    <p className="text-sm text-slate-500 max-w-sm mx-auto font-semibold">
+                      O robô musical vai tocar um acorde secreto. Você deve ouvir com muita atenção e dizer se ele é **Alegre** (Maior) ou **Sombrio** (Menor)!
+                    </p>
+                  </div>
+                  <button
+                    onClick={startQuizRound}
+                    className="bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold px-8 py-4 rounded-2xl text-lg shadow-lg hover:shadow-xl transition-all transform hover:-translate-y-0.5 active:translate-y-0 inline-flex items-center gap-2"
+                  >
+                    🚀 Começar o Desafio!
+                  </button>
+                </div>
+              )}
+
+              {(quizStatus === 'playing' || quizStatus === 'correct' || quizStatus === 'incorrect') && (
+                <div className="space-y-6 my-auto">
+                  
+                  {/* Status Visual do Desafio */}
+                  <div className="flex justify-center items-center h-40">
+                    {quizStatus === 'playing' && (
+                      <div className="flex flex-col items-center space-y-3">
+                        <div className="flex gap-2">
+                          <span className="w-3 h-3 rounded-full bg-indigo-500 animate-ping"></span>
+                          <span className="w-3 h-3 rounded-full bg-pink-500 animate-ping" style={{ animationDelay: '0.1s' }}></span>
+                          <span className="w-3 h-3 rounded-full bg-emerald-500 animate-ping" style={{ animationDelay: '0.2s' }}></span>
+                        </div>
+                        <span className="text-4xl animate-bounce">🤖💭🎵</span>
+                        <p className="text-xs text-slate-400 font-extrabold uppercase tracking-widest">Preste muita atenção no som...</p>
+                      </div>
+                    )}
+
+                    {quizStatus === 'correct' && (
+                      <div className="flex flex-col items-center space-y-2 animate-bounce">
+                        <span className="text-6xl">🌟🎉🌟</span>
+                        <h4 className="text-emerald-500 font-black text-xl">Incrível! Você Acertou!</h4>
+                        <p className="text-xs text-slate-500 font-semibold">Você tem ouvidos de um grande maestro!</p>
+                      </div>
+                    )}
+
+                    {quizStatus === 'incorrect' && (
+                      <div className="flex flex-col items-center space-y-2">
+                        <span className="text-6xl">🤔💭</span>
+                        <h4 className="text-rose-500 font-black text-xl">Quase lá!</h4>
+                        <p className="text-xs text-slate-500 font-semibold">Tente ouvir de novo, as notas contam uma historinha!</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Painel de Ação de Áudio */}
+                  <div className="flex justify-center">
+                    <button
+                      onClick={replayQuizChord}
+                      className="bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 font-bold px-6 py-3 rounded-2xl flex items-center gap-2 text-sm transition-all"
+                    >
+                      🔁 Ouvir Novamente o Acorde
+                    </button>
+                  </div>
+
+                  {/* Escolhas do Jogador (Apenas visíveis se estiver respondendo) */}
+                  {quizStatus === 'playing' && (
+                    <div className="grid grid-cols-2 gap-4 pt-4">
+                      <button
+                        onClick={() => handleQuizAnswer('maior')}
+                        className="p-6 bg-gradient-to-br from-amber-400 to-yellow-300 hover:from-amber-500 hover:to-yellow-400 text-amber-950 font-black rounded-3xl shadow-md transition-all transform hover:scale-105 flex flex-col items-center gap-2"
+                      >
+                        <span className="text-4xl">😊</span>
+                        <span>Fórmula Alegre!</span>
+                        <span className="text-[10px] opacity-70">(Acorde Maior)</span>
+                      </button>
+
+                      <button
+                        onClick={() => handleQuizAnswer('menor')}
+                        className="p-6 bg-gradient-to-br from-indigo-600 to-purple-500 hover:from-indigo-700 hover:to-purple-600 text-indigo-50 font-black rounded-3xl shadow-md transition-all transform hover:scale-105 flex flex-col items-center gap-2"
+                      >
+                        <span className="text-4xl">😢</span>
+                        <span>Fórmula Sensível/Séria</span>
+                        <span className="text-[10px] opacity-70">(Acorde Menor)</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Opções após responder */}
+                  {(quizStatus === 'correct' || quizStatus === 'incorrect') && (
+                    <div className="pt-6">
+                      <button
+                        onClick={startQuizRound}
+                        className="bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold px-8 py-4 rounded-2xl shadow-md transition-all transform active:scale-95"
+                      >
+                        🌟 Jogar Próximo Round!
+                      </button>
+                    </div>
+                  )}
+
+                </div>
+              )}
+
+            </div>
+          </div>
+        )}
+
+      </main>
+
+      {/* --- RODAPÉ --- */}
+      <footer className="max-w-6xl mx-auto mt-12 text-center text-xs text-slate-400 font-semibold space-y-2 pb-8">
+        <p>A Maravilhosa Fábrica de Acordes • Criado para facilitar o aprendizado musical infantil</p>
+        <p>🎹 Desenvolvido com carinho para inspirar os futuros músicos do mundo!</p>
+      </footer>
+
+      {/* ================= MODAIS EXPLICATIVOS ================= */}
+      {activeModal === 'whatIsChord' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white p-6 md:p-8 rounded-3xl shadow-2xl max-w-md w-full border border-slate-100 space-y-4 animate-scale-up">
+            <div className="flex justify-between items-start">
+              <span className="text-4xl">💡</span>
+              <button 
+                onClick={() => setActiveModal(null)}
+                className="bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-full w-8 h-8 flex items-center justify-center font-bold text-sm transition-all"
+              >
+                ✕
+              </button>
+            </div>
+            
+            <h3 className="text-2xl font-black text-slate-800">O Segredo dos Acordes 🤫</h3>
+            
+            <div className="space-y-3 text-sm text-slate-600 font-medium leading-relaxed">
+              <p>
+                Imagine que cada nota musical é um amigo. Quando elas querem cantar uma canção especial, elas sobem em uma escada mágica!
+              </p>
+              <p>
+                Se elas subirem a escada pulando de <strong>4 em 4 degraus</strong>, elas ficam super felizes e criam o <span className="text-amber-500 font-bold">Acorde Maior</span>.
+              </p>
+              <p>
+                Se elas pularem de <strong>3 em 3 degraus</strong>, elas ficam mais calmas e sérias, criando o <span className="text-indigo-600 font-bold">Acorde Menor</span>.
+              </p>
+              <p className="bg-slate-50 p-3 rounded-xl border border-slate-100 text-xs font-semibold">
+                ⭐ <strong>Regra de Ouro:</strong> Um acorde padrão sempre precisa de pelo menos 3 notas para dar as mãos!
+              </p>
+            </div>
+
+            <button
+              onClick={() => setActiveModal(null)}
+              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-extrabold py-3.5 rounded-xl transition-all shadow-md"
+            >
+              Entendi! Vamos Experimentar 🚀
+            </button>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}
